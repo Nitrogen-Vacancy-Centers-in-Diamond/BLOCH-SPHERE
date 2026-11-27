@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloch sphere</title>
+<style>
+  html, body { margin: 0; color: #e8eff8; background: #101721; font: 16px system-ui; }
+  #sphere { width: 100%; height: 520px; }
+</style>
+<div id="sphere" aria-label="Interactive three-dimensional Bloch sphere"></div>
+<script>
+  const figure = document.getElementById("sphere");
+  let plotly, queued, rendering = false, activeRevision;
+  const send = (type, details = {}) =>
+    window.parent.postMessage({isStreamlitMessage: true, type, ...details}, "*");
+
+  async function render() {
+    if (rendering || !queued) return;
+    rendering = true;
+    while (queued) {
+      const {spec, bundle, cameraKey, revision, config} = queued;
+      queued = undefined;
+      try {
+        plotly ??= new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = new URL("../" + bundle + "/plotly.min.js", location.href);
+          script.onload = () => resolve(window.Plotly);
+          script.onerror = () => reject(new Error("The local Plotly bundle failed to load."));
+          document.head.appendChild(script);
+        });
+        const Plotly = await plotly;
+        const {data, layout} = JSON.parse(spec);
+        const storageKey = "nv-camera-" + cameraKey;
+        if (activeRevision === undefined) {
+          const saved = sessionStorage.getItem(storageKey);
+          if (saved) {
+            const state = JSON.parse(saved);
+            if (state.revision === revision) layout.scene.camera = state.camera;
+          }
+        } else if (activeRevision !== revision) {
+          // A reset clears Plotly's stored user view, even when the supplied camera is unchanged.
+          Plotly.purge(figure);
+          sessionStorage.removeItem(storageKey);
+        }
+        activeRevision = revision;
+        await Plotly.react(figure, data, layout, {...config, responsive: true});
+        figure.removeAllListeners("plotly_relayout");
+        figure.on("plotly_relayout", event => {
+          if (event["scene.camera"]) {
+            sessionStorage.setItem(storageKey, JSON.stringify({revision, camera: event["scene.camera"]}));
+          }
+        });
+        send("streamlit:setFrameHeight", {height: 520});
+      } catch (error) {
+        figure.textContent = error.message;
+      }
+    }
+    rendering = false;
+  }
+
+  window.addEventListener("message", event => {
+    if (event.source === window.parent && event.data?.type === "streamlit:render") {
+      queued = event.data.args;
+      render();
+    }
+  });
+  send("streamlit:componentReady", {apiVersion: 1});
+  send("streamlit:setFrameHeight", {height: 520});
+</script>
+</html>
