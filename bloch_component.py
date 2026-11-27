@@ -9,7 +9,7 @@ BUNDLE = declare_component("nv_plotly_assets", path=str(Path(plotly.__file__).pa
 DRAW = declare_component("nv_bloch_view", path=str(ROOT / "frontend"))
 
 
-def draw(fig, key, revision, config):
+def draw(fig, key, revision, config, playing):
     DRAW(spec=fig.to_json(), bundle=BUNDLE.name, cameraKey=key, revision=revision,
-         config=config, key=key)
+         config=config, playing=playing, key=key)
 

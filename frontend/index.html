@@ -4,13 +4,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Bloch sphere</title>
 <style>
-  html, body { margin: 0; color: #e8eff8; background: #101721; font: 16px system-ui; }
-  #sphere { width: 100%; height: 520px; }
+  html, body { margin: 0; color: #f1f1f1; background: #181818; font: 16px system-ui; }
+  #sphere { width: 100%; height: 460px; }
 </style>
 <div id="sphere" aria-label="Interactive three-dimensional Bloch sphere"></div>
 <script>
   const figure = document.getElementById("sphere");
   let plotly, queued, rendering = false, activeRevision;
+  let timer, tick = 0;
   const send = (type, details = {}) =>
     window.parent.postMessage({isStreamlitMessage: true, type, ...details}, "*");
 
@@ -50,7 +51,7 @@
             sessionStorage.setItem(storageKey, JSON.stringify({revision, camera: event["scene.camera"]}));
           }
         });
-        send("streamlit:setFrameHeight", {height: 520});
+        send("streamlit:setFrameHeight", {height: layout.height});
       } catch (error) {
         figure.textContent = error.message;
       }
@@ -61,10 +62,16 @@
   window.addEventListener("message", event => {
     if (event.source === window.parent && event.data?.type === "streamlit:render") {
       queued = event.data.args;
+      clearTimeout(timer);
+      if (queued.playing) {
+        // Request one update and wait for the returned frame before scheduling another.
+        timer = setTimeout(() => send("streamlit:setComponentValue",
+          {value: ++tick, dataType: "json"}), 220);
+      }
       render();
     }
   });
   send("streamlit:componentReady", {apiVersion: 1});
-  send("streamlit:setFrameHeight", {height: 520});
+  send("streamlit:setFrameHeight", {height: 460});
 </script>
 </html>

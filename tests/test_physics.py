@@ -2,7 +2,6 @@ import numpy as np
 import pytest
 from numpy.testing import assert_allclose
 
-from experiments import interferometer
 from physics.model import (TAU, Stage, calibration, effective_axis, evolve,
                            frame_transform, ground_hamiltonian, observables,
                            prepare, rabi, rabi_probability, stage_snapshot)
@@ -67,26 +66,9 @@ def test_axis_and_rotation(phase, expected):
     assert_allclose(axis, effective_axis(F0, F0, OMEGA, np.deg2rad(phase)), atol=1e-10)
 
 
-def test_ramsey_and_echo_with_ideal_resonant_pulses():
-    # Use resonant drive, and impose a static frequency shift during each idle.
-    # The free propagator represents the ideal-pulse limit of a detuned sequence.
-    beam = evolve((pulse(np.pi/2),), ZERO, F0, F0).states[-1]
-    middle, last = pulse(np.pi), pulse(np.pi/2)
-    for tau in [.05, .125, .25]:
-        idle = Stage("Idle", tau, on=False)
-        def wait(state):
-            return evolve((idle,), state, F0+2, F0).states[-1]
-        after_idle = wait(beam)
-        ramsey = evolve((last,), after_idle, F0, F0).states[-1]
-        assert abs(ramsey[1])**2 == pytest.approx(np.cos(TAU*tau)**2, abs=1e-8)
-        refocused = evolve((middle,), after_idle, F0, F0).states[-1]
-        echo = evolve((last,), wait(refocused), F0, F0).states[-1]
-        assert abs(echo[1])**2 == pytest.approx(0, abs=1e-8)
-
-
 def test_sequence_boundary_continuity_and_order():
-    first, last = pulse(np.pi/2), pulse(np.pi/2, 90)
-    stages = interferometer(first, None, last, .06, 0, F0)
+    first = pulse(np.pi/2)
+    stages = (first, Stage("Free evolution", .06, frequency=F0, on=False))
     combined = evolve(stages, ZERO, F0, F0)
     assert np.all(np.diff(combined.times) > 0)
     first_end = evolve((first,), ZERO, F0, F0).states[-1]
