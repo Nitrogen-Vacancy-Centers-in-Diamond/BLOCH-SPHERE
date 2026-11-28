@@ -200,12 +200,9 @@ def explanation(mode, stages, stage, detuning):
 
 
 def readouts(mode, trace, data, index, stages, stage, matrix, axis, f0, carrier, amplitude):
-    populations, xyz, wrapped, unwrapped = data
-    time_us = trace.times[index]
+    populations = data[0]
     pop = populations[index]
-    c0, c1 = trace.states[index]
-    phase = wrapped[index]
-    left, right = st.columns(2)
+    left, _ = st.columns(2)
     with left:
         st.subheader("Population evolution")
         st.write(f"**P₀** {pop[0]:.5f} · **P₁** {pop[1]:.5f} · **Sum** {sum(pop):.5f}")
@@ -216,22 +213,6 @@ def readouts(mode, trace, data, index, stages, stage, matrix, axis, f0, carrier,
                 curves.append(("P₁ analytical", analytical, viz.GRAY))
                 st.caption(f"Maximum |0⟩ transfer · {(rabi(amplitude)/np.linalg.norm(axis))**2:.2%}")
             chart(viz.signals(trace, stages, curves, index, "Population", y_range=[0, 1]), "populations")
-    with right:
-        st.subheader("Relative phase evolution")
-        st.write(f"**φ** {phase:+.4f} rad · {np.rad2deg(phase):+.2f}°" if np.isfinite(phase)
-                 else "**φ** undefined near a pole")
-        if stages:
-            phase_mode = st.radio("Phase", ["Wrapped", "Unwrapped"], horizontal=True)
-            values = wrapped.copy() if phase_mode == "Wrapped" else unwrapped
-            if phase_mode == "Wrapped":
-                values[np.r_[False, abs(np.diff(values)) > np.pi]] = np.nan
-            chart(viz.signals(trace, stages, [("φ", values, viz.PURPLE)], index, "Phase (rad)"), "phase")
-    if stages:
-        st.subheader("Microwave pulse timeline")
-        chart(viz.timeline(trace, stages, index), "timeline")
-    st.subheader("Current quantum state")
-    st.write(f"**c₀** {c0.real:+.5f}{c0.imag:+.5f}i · **c₁** {c1.real:+.5f}{c1.imag:+.5f}i")
-    st.write("**Bloch (x, y, z)** " + ", ".join(f"{v:+.5f}" for v in xyz[index]))
     if stage is not None:
         st.subheader("Current Hamiltonian")
         def entry(value):
