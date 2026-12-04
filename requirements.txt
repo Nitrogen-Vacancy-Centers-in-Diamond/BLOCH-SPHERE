@@ -1,6 +1,0 @@
-numpy>=1.26,<3
-scipy>=1.11,<2
-qutip>=5.2,<6
-streamlit>=1.49,<2
-plotly>=6,<8
-pytest>=8,<10
