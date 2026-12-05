@@ -1,122 +1,276 @@
-import { stateToBloch, probabilities, evolveBloch, larmorAngularFrequency, sampleTrajectory, labDrivePhase } from './physics.js?v=9';
-import { createBlochSphere } from './bloch.js?v=7';
+import {
+  D, GAMMA, STEPS_PER_CYCLE, stateToBloch, probabilities, frequencyBound,
+  laboratoryHamiltonian, rotatingHamiltonian, rwaHamiltonian, hamiltonianToAxis,
+  evolveLaboratory, evolveRotating, evolveRWA,
+} from './physics.js?v=10';
+import { createBlochSphere } from './bloch.js?v=8';
 
 const byId = id => document.getElementById(id);
+const modes = [
+  {id: 'lab', hamiltonian: laboratoryHamiltonian, evolve: evolveLaboratory},
+  {id: 'rotating', hamiltonian: rotatingHamiltonian, evolve: evolveRotating},
+  {id: 'rwa', hamiltonian: rwaHamiltonian, evolve: evolveRWA},
+];
+const maxSegments = 131072;
+const stepBudget = 12000000;
 
-try {
-  const view = createBlochSphere(byId('bloch-container'));
+function formatMatrix({h00, h11, q}) {
+  const number = value => (Math.abs(value) < 0.0000005 ? 0 : value).toFixed(6);
+  const real = number(q.re);
+  const imaginary = number(Math.abs(q.im));
+  const upper = real + (q.im < 0 ? ' − ' : ' + ') + imaginary + 'i';
+  const lower = real + (q.im < 0 ? ' + ' : ' − ') + imaginary + 'i';
+  return `⎡ ${number(h00).padStart(lower.length)}   ${upper.padStart(13)} ⎤\n` +
+    `⎣ ${lower}   ${number(h11).padStart(upper.length)} ⎦`;
+}
+
+function initialize() {
+  const view = createBlochSphere(byId('bloch-sphere'));
+  const hamiltonianMode = byId('hamiltonian-mode');
+  const matrix = byId('hamiltonian-matrix');
+  const population = byId('population');
+  let selectedMode = modes[0];
+
   const theta = byId('theta');
   const phi = byId('phi');
-  const frame = byId('frame');
-  const time = byId('time');
+  const slider = byId('time');
   const play = byId('play-btn');
-  const larmor = byId('larmor-value');
+  const inputMode = byId('input-mode');
+  const angularInputs = ['omega-r', 'omega-l', 'omega-mw'].map(byId);
+  const [omegaR, omegaL, omegaMW] = angularInputs;
+  const physicalInputs = ['drive', 'detuning', 'b1', 'rabi'].map(byId);
+  const sharedInputs = ['phase', 'duration'].map(byId);
+  const tau = 2 * Math.PI;
+  const b1 = byId('b1');
+  const rabi = byId('rabi');
   const drive = byId('drive');
   const detuning = byId('detuning');
-  const driveInputs = ['rabi', 'detuning', 'drive', 'phase'].map(byId);
-  let animation = null;
-  let previous = null;
-  let elapsed = 0;
-  const parameters = Object.fromEntries(driveInputs.map(input => [input.id, Number(input.defaultValue)]));
+  const rabiPerMillitesla = GAMMA / Math.SQRT2;
+  rabi.max = Number(b1.max) * rabiPerMillitesla;
+  rabi.value = b1.valueAsNumber * rabiPerMillitesla;
+  let parameters;
+  let duration;
+  let segments;
+  let rebuildRequest = null;
+  let previewState = null;
+  let playback = null;
+  let playbackStart = null;
+  let playbackIndex = 0;
 
-  function update() {
-    const inLab = frame.value === 'lab';
-    byId('lab-controls').hidden = !inLab;
-    byId('drive-legend').hidden = true;
-    const initial = stateToBloch(theta.valueAsNumber, phi.valueAsNumber);
-    byId('theta-value').textContent = theta.value + '°';
-    byId('phi-value').textContent = phi.value + '°';
-    byId('time-value').textContent = time.valueAsNumber.toFixed(3) + ' µs';
-
-    const invalid = [...driveInputs, larmor].filter(input => !input.validity.valid);
-    byId('error').textContent = invalid.length
-      ? 'Using the last valid drive settings. Check ' +
-        invalid.map(input => input.labels[0].textContent.trim()).join(', ') + '.'
-      : '';
-    if (!invalid.length) {
-      for (const input of driveInputs) parameters[input.id] = input.valueAsNumber;
-    }
-    parameters.time = time.valueAsNumber;
-
-    const phase = labDrivePhase(parameters);
-    const showDrive = inLab && byId('show-drive').checked && parameters.rabi > 0;
-    byId('lab-phase').textContent = (Math.round(phase * 10) % 3600 / 10).toFixed(1) + '°';
-    byId('drive-legend').hidden = !showDrive;
-    view.updateDriveDirection(phase, showDrive);
-    const state = evolveBloch(initial, parameters)[frame.value];
-    view.updateTrajectory(sampleTrajectory(initial, parameters, frame.value));
+  function draw() {
+    const index = previewState ? 0 : slider.valueAsNumber;
+    const time = previewState ? 0 : index / segments * duration;
+    byId('time-value').textContent = previewState ? '0 µs (preview)' : time.toFixed(8) + ' µs';
+    const state = previewState ?? selectedMode.points[index];
+    const h = selectedMode.hamiltonian(parameters, time);
+    view.updateVector(state);
+    view.setTrajectoryLength(index + 1);
+    view.updateRotationAxis(hamiltonianToAxis(h));
+    matrix.textContent = formatMatrix(h);
     const {p0, p1} = probabilities(state);
-    view.updateStateVector(state);
-    byId('coordinates').textContent =
-      `x = ${state.x.toFixed(4)} · y = ${state.y.toFixed(4)} · z = ${state.z.toFixed(4)}`;
-    byId('probabilities').textContent =
-      `P(|0⟩) = ${(p0 * 100).toFixed(2)}% · P(|1⟩) = ${(p1 * 100).toFixed(2)}%`;
+    population.textContent = `P(|0⟩) ${(100 * p0).toFixed(2)}% · P(|1⟩) ${(100 * p1).toFixed(2)}%`;
+    view.updateRotatingAxes(-2 * Math.PI * parameters.drive * time,
+      selectedMode.id === 'lab' && byId('show-axes').checked);
   }
 
   function pause() {
-    cancelAnimationFrame(animation);
-    animation = null;
-    previous = null;
+    cancelAnimationFrame(playback);
+    playback = null;
+    playbackStart = null;
     play.textContent = 'Play';
   }
 
+  function cancelRebuild() {
+    if (rebuildRequest !== null) cancelAnimationFrame(rebuildRequest);
+    rebuildRequest = null;
+  }
+
+  function previewInitialState() {
+    pause();
+    cancelRebuild();
+    previewState = stateToBloch(theta.valueAsNumber, phi.valueAsNumber);
+    byId('theta-value').textContent = theta.value + '°';
+    byId('phi-value').textContent = phi.value + '°';
+    byId('sampling').textContent = 'Initial-state preview. Trajectories update when you release the slider.';
+    slider.disabled = play.disabled = true;
+    if (parameters) draw();
+  }
+
+  function rebuild(resetTime = false) {
+    previewInitialState();
+    const angular = inputMode.value === 'angular';
+    const activeInputs = angular ? angularInputs : physicalInputs;
+    const invalid = [...activeInputs, ...sharedInputs].find(input => !input.validity.valid);
+    byId('error').textContent = invalid ? 'Check ' + invalid.labels[0].textContent.trim() + '. Showing the last valid settings.' : '';
+    const previousTime = segments && !resetTime ? slider.valueAsNumber / segments * duration : 0;
+    const nextParameters = invalid ? parameters : {
+      angular,
+      drive: angular ? omegaMW.valueAsNumber / tau : drive.valueAsNumber,
+      detuning: angular ? (omegaL.valueAsNumber - omegaMW.valueAsNumber) / tau : detuning.valueAsNumber,
+      b1: angular ? omegaR.valueAsNumber / (tau * rabiPerMillitesla) : b1.valueAsNumber,
+      phase: byId('phase').valueAsNumber,
+      duration: byId('duration').valueAsNumber,
+    };
+    if (!nextParameters) return;
+    parameters ??= nextParameters;
+    const initial = previewState;
+    draw();
+    byId('sampling').textContent = 'Calculating trajectories…';
+    const bound = frequencyBound(nextParameters);
+    const desiredStepsPerUs = STEPS_PER_CYCLE * bound;
+    const nextDuration = Math.min(nextParameters.duration, stepBudget / desiredStepsPerUs);
+    const nextSegments = Math.min(maxSegments, Math.max(128, Math.ceil(16 * bound * nextDuration)));
+    const dt = nextDuration / nextSegments;
+    const maxStep = 1 / desiredStepsPerUs;
+    const paths = modes.map(() => [initial]);
+    let index = 1;
+
+    function calculateFrame() {
+      const deadline = performance.now() + 6;
+      do {
+        const end = index / nextSegments * nextDuration;
+        const start = (index - 1) / nextSegments * nextDuration;
+        for (const [modeIndex, mode] of modes.entries()) {
+          const path = paths[modeIndex];
+          path.push(mode.id === 'rwa' ? mode.evolve(initial, nextParameters, end) :
+            mode.evolve(path[index - 1], nextParameters, end, start, maxStep));
+        }
+        index++;
+      } while (index <= nextSegments && performance.now() < deadline);
+
+      if (index <= nextSegments) {
+        rebuildRequest = requestAnimationFrame(calculateFrame);
+        return;
+      }
+
+      rebuildRequest = null;
+      parameters = nextParameters;
+      duration = nextDuration;
+      segments = nextSegments;
+      for (const [modeIndex, mode] of modes.entries()) {
+        mode.points = paths[modeIndex];
+      }
+      view.updateTrajectory(selectedMode.points);
+      const f0 = parameters.drive + parameters.detuning;
+      const omega = rabiPerMillitesla * parameters.b1;
+      byId('frequency-note').textContent = parameters.angular
+        ? 'Angular detuning = Larmor − microwave' : 'f₀ = drive + detuning = D − γB₀';
+      byId('frequencies').textContent = parameters.angular
+        ? `Angular detuning ${(tau * parameters.detuning).toFixed(6)} rad/µs`
+        : `f₀ ${f0.toFixed(6)} MHz · B₀ ${((D - f0) / GAMMA).toFixed(6)} mT`;
+      if (!parameters.angular) {
+        byId('frequencies').textContent += ` · ωR ${(tau * omega).toFixed(3)} · ωL ${(tau * f0).toFixed(2)} · ωMW ${(tau * parameters.drive).toFixed(2)} rad/µs`;
+      }
+      byId('sampling').textContent =
+        (duration < parameters.duration ? `Window limited to ${duration.toFixed(6)} µs by the solver step budget. ` : '') +
+        `${segments.toLocaleString()} display intervals, ${(dt * 1000).toPrecision(4)} ns apart. Solver steps ≤ ${(maxStep * 1000).toPrecision(4)} ns. ` +
+        (segments === maxSegments ? 'Display sampling is capped and may miss fast oscillations. Shorten the window for finer scrubbing. ' : '') +
+        'Full-window playback takes 12 seconds and skips samples between screen refreshes.';
+      slider.max = segments;
+      slider.value = Math.min(segments, Math.round(previousTime / dt));
+      slider.disabled = play.disabled = false;
+      previewState = null;
+      draw();
+    }
+
+    rebuildRequest = requestAnimationFrame(calculateFrame);
+  }
+
+
   function tick(now) {
-    // Advance one simulated microsecond per four seconds of playback.
-    elapsed = Math.min(Number(time.max), elapsed + (now - (previous ?? now)) / 4000);
-    previous = now;
-    time.value = elapsed;
-    update();
-    if (elapsed >= Number(time.max)) pause();
-    else animation = requestAnimationFrame(tick);
+    playbackStart ??= now;
+    const index = Math.min(segments, playbackIndex + Math.floor((now - playbackStart) * segments / 12000));
+    slider.value = index;
+    draw();
+    if (index === segments) pause();
+    else playback = requestAnimationFrame(tick);
   }
 
   play.addEventListener('click', () => {
-    if (animation !== null) {
+    if (playback !== null) {
       pause();
       return;
     }
-    elapsed = time.valueAsNumber >= Number(time.max) ? 0 : time.valueAsNumber;
+    playbackIndex = slider.valueAsNumber === segments ? 0 : slider.valueAsNumber;
     play.textContent = 'Pause';
-    animation = requestAnimationFrame(tick);
+    playback = requestAnimationFrame(tick);
   });
-  function rewind() {
+  byId('restart-btn').addEventListener('click', () => {
     pause();
-    time.value = 0;
-    update();
-  }
-
-  function syncLarmor() {
-    if (!drive.validity.valid || !detuning.validity.valid) return;
-    larmor.value = Number(larmorAngularFrequency({
-      drive: drive.valueAsNumber,
-      detuning: detuning.valueAsNumber,
-    }).toFixed(9));
-  }
-
-  larmor.addEventListener('input', () => {
-    if (larmor.validity.valid && drive.validity.valid) {
-      const delta = larmor.valueAsNumber / (2 * Math.PI) - drive.valueAsNumber;
-      detuning.value = Number(delta.toFixed(9));
-    }
-    update();
+    slider.value = 0;
+    draw();
   });
-  [drive, detuning].forEach(input => input.addEventListener('input', syncLarmor));
-  [theta, phi, ...driveInputs].forEach(input => input.addEventListener('input', update));
-  frame.addEventListener('change', update);
-  byId('show-drive').addEventListener('change', update);
-  time.addEventListener('input', () => {
-    elapsed = time.valueAsNumber;
-    update();
-  });
-  byId('restart-btn').addEventListener('click', rewind);
-  byId('reset-view-btn').addEventListener('click', () => view.resetView());
   byId('reset-state-btn').addEventListener('click', () => {
-    theta.value = 45;
-    phi.value = 30;
-    rewind();
+    pause();
+    theta.value = theta.defaultValue;
+    phi.value = phi.defaultValue;
+    rebuild(true);
   });
-  update();
+  byId('reset-view-btn').addEventListener('click', () => view.resetView());
+  hamiltonianMode.addEventListener('change', () => {
+    selectedMode = modes.find(mode => mode.id === hamiltonianMode.value);
+    if (selectedMode.points) view.updateTrajectory(selectedMode.points);
+    if (parameters) draw();
+  });
+  byId('show-axes').addEventListener('change', draw);
+  slider.addEventListener('input', () => {
+    pause();
+    draw();
+  });
+  for (const input of [theta, phi]) {
+    input.addEventListener('input', previewInitialState);
+    input.addEventListener('change', () => rebuild());
+  }
+  b1.addEventListener('input', () => {
+    if (b1.validity.valid) rabi.value = b1.valueAsNumber * rabiPerMillitesla;
+  });
+  rabi.addEventListener('input', () => {
+    if (rabi.validity.valid) {
+      b1.value = Math.min(Number(b1.max), rabi.valueAsNumber / rabiPerMillitesla);
+    }
+    rebuild();
+  });
+  byId('resonance-btn').addEventListener('click', () => {
+    if (inputMode.value === 'angular') {
+      if (!omegaL.validity.valid) {
+        byId('error').textContent = 'Enter a valid Larmor frequency before setting resonance.';
+        return;
+      }
+      omegaMW.value = omegaL.value;
+      rebuild();
+      return;
+    }
+    if (!drive.validity.valid || !detuning.validity.valid) {
+      byId('error').textContent = 'Enter a valid drive frequency and detuning before setting resonance.';
+      return;
+    }
+    const f0 = drive.valueAsNumber + detuning.valueAsNumber;
+    if (f0 < Number(drive.min) || f0 > Number(drive.max)) {
+      byId('error').textContent = 'The current qubit frequency is outside the drive frequency range.';
+      return;
+    }
+    drive.value = f0;
+    detuning.value = 0;
+    rebuild();
+  });
+  for (const input of [...angularInputs, ...physicalInputs, ...sharedInputs]) {
+    if (input !== rabi) input.addEventListener('input', () => rebuild());
+  }
+
+  function updateInputMode() {
+    const angular = inputMode.value === 'angular';
+    byId('angular-inputs').hidden = !angular;
+    byId('physical-inputs').hidden = angular;
+    rebuild();
+  }
+
+  inputMode.addEventListener('change', updateInputMode);
+  updateInputMode();
+}
+
+try {
+  initialize();
 } catch (error) {
-  byId('error').textContent = 'Unable to initialize 3D rendering: ' + error.message;
+  byId('error').textContent = 'Unable to initialize the simulator. ' + error.message;
   console.error(error);
 }

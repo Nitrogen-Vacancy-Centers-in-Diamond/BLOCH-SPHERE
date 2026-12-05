@@ -10,7 +10,7 @@ export function createBlochSphere(container) {
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
   container.appendChild(renderer.domElement);
   const controls = new OrbitControls(camera,renderer.domElement);
-  controls.enableDamping = true; controls.enablePan = false;
+  controls.enablePan = false;
   controls.minDistance=2.5; controls.maxDistance=12;
   controls.update(); controls.saveState();
   const sphere = new THREE.Mesh(new THREE.SphereGeometry(1,64,40),new THREE.MeshBasicMaterial({color:0x89a9d2,transparent:true,opacity:0.075,depthWrite:false,side:THREE.DoubleSide}));
@@ -33,19 +33,25 @@ export function createBlochSphere(container) {
   for(const [v,color,positive,negative,textColor] of axes){line([v.map(x=>-1.16*x),v.map(x=>1.16*x)],color);label(positive,v.map(x=>1.36*x),textColor);label(negative,v.map(x=>-1.33*x),textColor);}
   const arrow = new THREE.ArrowHelper(new THREE.Vector3(0,0,1),new THREE.Vector3(),1,0x4ade80,.13,.075);scene.add(arrow);
   const origin=new THREE.Mesh(new THREE.SphereGeometry(.023,16,12),new THREE.MeshBasicMaterial({color:0xcbd5e1}));scene.add(origin);
-  const driveArrow = new THREE.ArrowHelper(
+  const rotationAxis = new THREE.ArrowHelper(
     new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 0.82, 0xe79bff, 0.12, 0.075
   );
-  driveArrow.visible = false;
-  scene.add(driveArrow);
+  scene.add(rotationAxis);
 
-  function updateDriveDirection(degrees, visible) {
-    driveArrow.visible = visible;
-    if (visible) {
-      const angle = THREE.MathUtils.degToRad(degrees);
-      driveArrow.setDirection(new THREE.Vector3(Math.cos(angle), Math.sin(angle), 0));
-    }
+  function updateRotationAxis({x, y, z}) {
+    const direction = new THREE.Vector3(x, y, z);
+    rotationAxis.visible = direction.lengthSq() > 0;
+    if (rotationAxis.visible) rotationAxis.setDirection(direction.normalize());
   }
+
+  const rotatingAxes = new THREE.Group();
+  const rotatingX = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0),
+    new THREE.Vector3(), 1.12, 0xffb36a, 0.11, 0.07);
+  const rotatingY = new THREE.ArrowHelper(new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(), 1.12, 0x72e8df, 0.11, 0.07);
+  rotatingAxes.add(rotatingX, rotatingY);
+  rotatingAxes.visible = false;
+  scene.add(rotatingAxes);
 
   const trailGeometry = new THREE.BufferGeometry();
   const trail = new THREE.Line(trailGeometry, new THREE.LineBasicMaterial({color: 0xff983e}));
@@ -63,12 +69,49 @@ export function createBlochSphere(container) {
     }
     points.forEach(({x, y, z}, index) => position.setXYZ(index, x, y, z));
     if (position) position.needsUpdate = true;
-    trail.visible = points.length > 1;
-    trailGeometry.setDrawRange(0, points.length);
+
+    setTrajectoryLength(points.length);
+  }
+
+  function setTrajectoryLength(length) {
+    trail.visible = length > 1;
+    trailGeometry.setDrawRange(0, length);
   }
 
   function resize(){const w=container.clientWidth,h=container.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);}
   new ResizeObserver(resize).observe(container);resize();
   renderer.setAnimationLoop(()=>{controls.update();renderer.render(scene,camera);});
-  return {updateDriveDirection, updateTrajectory, updateStateVector({x,y,z}){arrow.setDirection(new THREE.Vector3(x,y,z).normalize());},resetView(){controls.reset();}};
+  return {
+    camera, controls, updateTrajectory, setTrajectoryLength, updateRotationAxis,
+    updateVector({x, y, z}) {
+      const vector = new THREE.Vector3(x, y, z);
+      arrow.visible = vector.lengthSq() > 0;
+      if (arrow.visible) {
+        arrow.setDirection(vector.clone().normalize());
+        arrow.setLength(vector.length(), 0.13, 0.075);
+      }
+    },
+    updateRotatingAxes(angle, visible) {
+      rotatingAxes.visible = visible;
+      rotatingAxes.rotation.z = angle;
+    },
+    resetView() { controls.reset(); },
+  };
+}
+
+export function synchronizeCameras(views) {
+  let syncing = false;
+  for (const source of views) {
+    source.controls.addEventListener('change', () => {
+      if (syncing) return;
+      syncing = true;
+      for (const view of views) {
+        if (view === source) continue;
+        view.camera.position.copy(source.camera.position);
+        view.controls.target.copy(source.controls.target);
+        view.controls.update();
+      }
+      syncing = false;
+    });
+  }
 }

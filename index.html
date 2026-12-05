@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bloch Sphere Simulator</title>
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=13">
   <script type="importmap">
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
   </script>
@@ -15,81 +15,102 @@
       <h1>Bloch <em>Sphere</em></h1>
       <button id="reset-view-btn" type="button">Reset view</button>
     </header>
-
     <section class="visualization" aria-label="Interactive Bloch sphere">
-      <div id="bloch-container"></div>
       <p id="error" role="alert"></p>
+      <div class="sphere-toolbar">
+        <label for="hamiltonian-mode">Hamiltonian</label>
+        <select id="hamiltonian-mode">
+          <option value="lab">Laboratory</option>
+          <option value="rotating">Exact rotating frame</option>
+          <option value="rwa">RWA</option>
+        </select>
+      </div>
+      <div class="sphere" id="bloch-sphere" aria-hidden="true"></div>
+      <div class="mode-readout">
+        <h3>H/h (MHz)</h3>
+        <pre id="hamiltonian-matrix"></pre>
+        <p id="population"></p>
+      </div>
       <footer class="stage-footer">
         <ul class="legend" aria-label="Sphere legend">
           <li class="vector">State vector</li>
           <li class="trajectory">Trajectory</li>
-          <li id="drive-legend" class="drive-swatch" hidden>Drive direction</li>
-          <li class="axis-x">X</li><li class="axis-y">Y</li><li class="axis-z">Z</li>
+          <li class="drive-swatch">Instantaneous rotation axis</li>
         </ul>
         <p>Drag to orbit · Scroll or pinch to zoom</p>
       </footer>
     </section>
-
-    <aside class="parameters" tabindex="0" aria-labelledby="state-title">
+    <aside class="parameters" aria-labelledby="state-title">
       <div class="panel-heading">
         <h2 id="state-title">Initial state</h2>
         <button id="reset-state-btn" type="button">Reset state</button>
       </div>
-
       <label for="theta">Polar angle θ <output id="theta-value" for="theta">45°</output></label>
-      <input id="theta" type="range" min="0" max="180" value="45">
+      <input id="theta" type="range" min="0" max="180" step="0.1" value="45">
       <div class="range-scale" aria-hidden="true"><span>0°</span><span>90°</span><span>180°</span></div>
-
       <label for="phi">Azimuthal angle φ <output id="phi-value" for="phi">30°</output></label>
-      <input id="phi" type="range" min="-180" max="180" value="30">
+      <input id="phi" type="range" min="-180" max="180" step="0.1" value="30">
       <div class="range-scale" aria-hidden="true"><span>−180°</span><span>0°</span><span>180°</span></div>
-
       <section class="readout">
-        <h3 id="evolution-title">Driven evolution</h3>
-        <label class="frame-control" for="frame">Reference frame
-          <select id="frame">
-            <option value="rotating">Rotating</option>
-            <option value="lab">Lab</option>
-          </select>
-        </label>
-        <div class="drive-inputs">
-          <label>Rabi frequency (MHz)
-            <input id="rabi" type="number" min="0" max="20" step="any" value="1" required>
+        <h3>Microwave drive</h3>
+        <label class="input-mode-label" for="input-mode">Input mode</label>
+        <select id="input-mode">
+          <option value="angular">A · Angular frequencies</option>
+          <option value="physical" selected>B · Physical NV parameters</option>
+        </select>
+        <div id="angular-inputs" class="drive-inputs" hidden>
+          <label>Rabi ωᵣ (rad/µs)
+            <input id="omega-r" type="number" min="0" max="124507.35145895006" step="any" value="1" required>
           </label>
+          <label>Larmor ωₗ (rad/µs)
+            <input id="omega-l" type="number" min="0" max="62831.853071795864" step="any" value="2" required>
+          </label>
+          <label>Microwave ωMW (rad/µs)
+            <input id="omega-mw" type="number" min="0" max="62831.853071795864" step="any" value="2" required>
+          </label>
+        </div>
+        <div id="physical-inputs" class="drive-inputs">
           <label>Drive frequency (MHz)
-            <input id="drive" type="number" min="0" max="100" step="any" value="5" required>
+            <input id="drive" type="number" min="0" max="10000" step="any" value="2813.9994502146305" required>
           </label>
           <label>Detuning (MHz)
-            <input id="detuning" type="number" min="-20" max="20" step="any" value="0" required>
+            <input id="detuning" type="number" min="-10000" max="10000" step="any" value="0" required>
           </label>
-          <label>Drive phase (°)
-            <input id="phase" type="number" min="-180" max="180" step="any" value="0" required>
+          <label>Amplitude B₁ (mT)
+            <input id="b1" type="number" min="0" max="1000" step="any" value="0.19982755803943764" required>
+          </label>
+          <label>Rabi frequency Ω (MHz)
+            <input id="rabi" type="number" min="0" step="any" required>
           </label>
         </div>
-        <p class="field-note">Detuning = qubit frequency − drive frequency</p>
-        <label class="larmor">Larmor angular frequency ω<sub>L</sub> (rad/µs) <input id="larmor-value" type="number" step="any" value="31.4159265359" required></label>
-        <div id="lab-controls" class="lab-controls" hidden>
-          <label for="lab-phase">Instantaneous drive phase <output id="lab-phase">0.0°</output></label>
-          <label class="drive-toggle"><input id="show-drive" type="checkbox" checked> Show drive direction</label>
+        <div class="drive-inputs">
+          <label>Microwave phase (°)
+            <input id="phase" type="number" step="any" value="0" required>
+          </label>
         </div>
-        <label for="time">Elapsed time <output id="time-value" for="time">0.000 µs</output></label>
-        <input id="time" type="range" min="0" max="20" step="0.001" value="0">
+        <div class="transport"><button id="resonance-btn" type="button">Set to resonance</button></div>
+        <p id="frequency-note" class="field-note"></p>
+        <p id="frequencies"></p>
+        <label class="axes-toggle"><input id="show-axes" type="checkbox"> Show rotating X/Y on the lab sphere</label>
+        <p class="overlay-key"><span>Rotating X</span> · <span>Rotating Y</span></p>
+      </section>
+      <section class="readout">
+        <h3>Evolution</h3>
+        <div class="drive-inputs">
+          <label>Time window (µs)
+            <input id="duration" type="number" min="0.000001" max="100" step="any" value="2" required>
+          </label>
+        </div>
+        <label for="time">Elapsed time <output id="time-value" for="time">0 µs</output></label>
+        <input id="time" type="range" min="0" max="128" step="1" value="0">
         <div class="transport">
           <button id="play-btn" type="button">Play</button>
           <button id="restart-btn" type="button">Rewind</button>
         </div>
-      </section>
-
-      <section class="readout">
-        <h3>Bloch coordinates</h3>
-        <p id="coordinates"></p>
-      </section>
-      <section class="readout">
-        <h3>Measurement probabilities</h3>
-        <p id="probabilities"></p>
+        <p id="sampling" class="field-note"></p>
       </section>
     </aside>
   </main>
-  <script type="module" src="main.js?v=9"></script>
+  <script type="module" src="main.js?v=17"></script>
 </body>
 </html>
