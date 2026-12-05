@@ -13,6 +13,7 @@ const modes = [
 ];
 const maxSegments = 131072;
 const stepBudget = 12000000;
+const playbackSecondsPerMicrosecond = 6;
 
 function formatMatrix({h00, h11, q}) {
   const number = value => (Math.abs(value) < 0.0000005 ? 0 : value).toFixed(6);
@@ -165,7 +166,7 @@ function initialize() {
         (duration < parameters.duration ? `Window limited to ${duration.toFixed(6)} µs by the solver step budget. ` : '') +
         `${segments.toLocaleString()} display intervals, ${(dt * 1000).toPrecision(4)} ns apart. Solver steps ≤ ${(maxStep * 1000).toPrecision(4)} ns. ` +
         (segments === maxSegments ? 'Display sampling is capped and may miss fast oscillations. Shorten the window for finer scrubbing. ' : '') +
-        'Full-window playback takes 12 seconds and skips samples between screen refreshes.';
+        `Playback takes ${playbackSecondsPerMicrosecond} seconds per simulated µs and skips samples between screen refreshes.`;
       slider.max = segments;
       slider.value = Math.min(segments, Math.round(previousTime / dt));
       slider.disabled = play.disabled = false;
@@ -179,7 +180,8 @@ function initialize() {
 
   function tick(now) {
     playbackStart ??= now;
-    const index = Math.min(segments, playbackIndex + Math.floor((now - playbackStart) * segments / 12000));
+    const elapsed = (now - playbackStart) / (1000 * playbackSecondsPerMicrosecond);
+    const index = Math.min(segments, playbackIndex + Math.floor(elapsed / duration * segments));
     slider.value = index;
     draw();
     if (index === segments) pause();
