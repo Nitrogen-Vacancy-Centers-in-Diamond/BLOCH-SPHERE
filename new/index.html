@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bloch Sphere Simulator</title>
+  <link rel="stylesheet" href="style.css?v=15">
+  <script type="importmap">
+    {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <main class="simulator">
+    <header class="masthead">
+      <h1>Bloch <em>Sphere</em></h1>
+      <button id="reset-view-btn" type="button">Reset view</button>
+    </header>
+    <section class="visualization" aria-label="Interactive Bloch sphere">
+      <p id="error" role="alert"></p>
+      <div class="sphere-toolbar">
+        <label for="hamiltonian-mode">Frame</label>
+        <select id="hamiltonian-mode">
+          <option value="lab">Lab frame</option>
+          <option value="rwa">RWA rotating frame</option>
+        </select>
+      </div>
+      <div class="sphere" id="bloch-sphere" aria-hidden="true"></div>
+      <div class="mode-readout">
+        <h3>H/h (MHz)</h3>
+        <pre id="hamiltonian-matrix"></pre>
+        <p id="population"></p>
+      </div>
+      <footer class="stage-footer">
+        <ul class="legend" aria-label="Sphere legend">
+          <li class="vector">State vector</li>
+          <li class="trajectory">Trajectory</li>
+        </ul>
+        <p>Drag to orbit · Scroll or pinch to zoom</p>
+      </footer>
+    </section>
+    <aside class="parameters" aria-labelledby="state-title">
+      <div class="panel-heading">
+        <h2 id="state-title">Initial state</h2>
+        <button id="reset-state-btn" type="button">Reset state</button>
+      </div>
+      <label class="input-mode-label" for="state-mode">Enter initial state using</label>
+      <select id="state-mode">
+        <option value="angles">Angles θ and φ</option>
+        <option value="amplitudes">Amplitudes α and β</option>
+      </select>
+      <div id="polar-input" class="drive-inputs angle-input">
+        <label for="theta">Polar angle θ (0° to 180°)
+          <input id="theta" type="number" min="0" max="180" step="any" value="45" required aria-describedby="theta-error">
+        </label>
+        <p id="theta-error" class="angle-error" role="alert"></p>
+      </div>
+      <div id="amplitude-inputs" class="drive-inputs" hidden>
+        <label>α magnitude
+          <input id="alpha" type="text" maxlength="40" spellcheck="false" aria-describedby="amplitude-help amplitude-error">
+        </label>
+        <label>β magnitude
+          <input id="beta" type="text" maxlength="40" spellcheck="false" aria-describedby="amplitude-help amplitude-error">
+        </label>
+        <p id="amplitude-help" class="field-note">Enter either magnitude from 0 to 1, such as 0.5 or 1/sqrt(2). The other updates automatically. φ sets the phase of β.</p>
+        <p id="amplitude-error" role="alert"></p>
+      </div>
+      <div class="drive-inputs angle-input">
+        <label for="phi">Relative phase φ (−180° to 180°)
+          <input id="phi" type="number" min="-180" max="180" step="any" value="30" required aria-describedby="phi-error">
+        </label>
+        <p id="phi-error" class="angle-error" role="alert"></p>
+      </div>
+      <p id="state-equation" class="state-equation">
+        |ψ(0)⟩ = <span id="state-first"></span> |0⟩ +
+        <span id="state-second"></span> |−1⟩
+      </p>
+      <section class="readout">
+        <h3>Microwave drive</h3>
+        <label class="input-mode-label" for="input-mode">Input mode</label>
+        <select id="input-mode">
+          <option value="angular">A · Angular frequencies</option>
+          <option value="physical" selected>B · Physical NV parameters</option>
+        </select>
+        <div id="angular-inputs" class="drive-inputs" hidden>
+          <label>Rabi ωᵣ (rad/µs)
+            <input id="omega-r" type="number" min="0" max="124507.35145895006" step="any" value="1" required>
+          </label>
+          <label>Larmor ωₗ (rad/µs)
+            <input id="omega-l" type="number" min="0" max="62831.853071795864" step="any" value="2" required>
+          </label>
+          <label>Microwave ωMW (rad/µs)
+            <input id="omega-mw" type="number" min="0" max="62831.853071795864" step="any" value="2" required>
+          </label>
+        </div>
+        <div id="physical-inputs" class="drive-inputs">
+          <label>Drive frequency (MHz)
+            <input id="drive" type="number" min="0" max="10000" step="any" value="2813.9994502146305" required>
+          </label>
+          <label>Detuning (MHz)
+            <input id="detuning" type="number" min="-10000" max="10000" step="any" value="0" required>
+          </label>
+          <label>Amplitude B₁ (mT)
+            <input id="b1" type="number" min="0" max="1000" step="any" value="0.19982755803943764" required>
+          </label>
+          <label>Rabi frequency Ω (MHz)
+            <input id="rabi" type="number" min="0" step="any" required>
+          </label>
+        </div>
+        <div class="drive-inputs">
+          <label>Microwave phase (°)
+            <input id="phase" type="number" step="any" value="0" required>
+          </label>
+        </div>
+        <div class="transport"><button id="resonance-btn" type="button">Set to resonance</button></div>
+        <p id="frequency-note" class="field-note"></p>
+        <p id="frequencies"></p>
+      </section>
+      <section class="readout">
+        <h3>Evolution</h3>
+        <div class="drive-inputs">
+          <label>Time window (µs)
+            <input id="duration" type="number" min="0.000001" max="100" step="any" value="2" required>
+          </label>
+        </div>
+        <label for="time">Elapsed time <output id="time-value" for="time">0 µs</output></label>
+        <input id="time" type="range" min="0" max="128" step="1" value="0">
+        <div class="transport">
+          <button id="play-btn" type="button">Play</button>
+          <button id="restart-btn" type="button">Rewind</button>
+        </div>
+        <p id="simulation-status" class="field-note" role="status"></p>
+      </section>
+    </aside>
+  </main>
+  <script type="module" src="main.js?v=20"></script>
+</body>
+</html>
