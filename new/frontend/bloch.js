@@ -6,7 +6,7 @@ export function createBlochSphere(container) {
   const camera = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
   camera.up.set(0,0,1);
   camera.position.set(3.5,4.2,2.6);
-  const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true});
+  const renderer = new THREE.WebGLRenderer({antialias:true,alpha:true}); //WebGL
   renderer.setPixelRatio(Math.min(window.devicePixelRatio,2));
   container.appendChild(renderer.domElement);
   const controls = new OrbitControls(camera,renderer.domElement);
