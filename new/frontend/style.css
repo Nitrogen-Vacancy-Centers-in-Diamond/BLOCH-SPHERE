@@ -178,3 +178,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--amber); out
 .angle-input { grid-template-columns: 1fr; }
 .angle-error { color: #ffb6a4; font-size: .75rem; }
 .angle-error:empty { display: none; }
+
+button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
+button:disabled:hover { color: inherit; border-color: var(--border); }
+#simulate-btn { width: 100%; border-color: var(--amber); color: var(--amber); }
+#resolution-note { margin-top: .75rem; }

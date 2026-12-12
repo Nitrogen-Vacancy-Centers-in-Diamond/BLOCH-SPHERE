@@ -1,6 +1,5 @@
 import numpy as np
 import simos as sos
-from torch import mode
 
 from quantum.initialization import QuantumSystem
 from quantum.observables import Observables

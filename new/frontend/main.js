@@ -1,27 +1,20 @@
-import {
-  D, GAMMA, STEPS_PER_CYCLE, stateToBloch, probabilities, frequencyBound,
-  laboratoryHamiltonian, rwaHamiltonian,
-  evolveLaboratory, evolveRWA,
-} from './physics.js?v=11';
 import { createBlochSphere } from './bloch.js?v=9';
 
 const byId = id => document.getElementById(id);
-const modes = [
-  {id: 'lab', hamiltonian: laboratoryHamiltonian, evolve: evolveLaboratory},
-  {id: 'rwa', hamiltonian: rwaHamiltonian, evolve: evolveRWA},
-];
-const maxSegments = 131072;
-const stepBudget = 12000000;
+const API = 'http://127.0.0.1:8000/simulate';
+const tau = 2 * Math.PI;
 const playbackSecondsPerMicrosecond = 6;
 
-function formatMatrix({h00, h11, q}) {
+function formatMatrix(matrix) {
   const number = value => (Math.abs(value) < 0.0000005 ? 0 : value).toFixed(6);
-  const real = number(q.re);
-  const imaginary = number(Math.abs(q.im));
-  const upper = real + (q.im < 0 ? ' − ' : ' + ') + imaginary + 'i';
-  const lower = real + (q.im < 0 ? ' + ' : ' − ') + imaginary + 'i';
-  return `⎡ ${number(h00).padStart(lower.length)}   ${upper.padStart(13)} ⎤\n` +
-    `⎣ ${lower}   ${number(h11).padStart(upper.length)} ⎦`;
+  const cells = matrix.map(row => row.map(({re, im}) => {
+    const real = number(re / tau);
+    const imaginary = im / tau;
+    return Math.abs(imaginary) < 0.0000005 ? real :
+      `${real} ${imaginary < 0 ? '−' : '+'} ${number(Math.abs(imaginary))}i`;
+  }));
+  const widths = cells[0].map((_, i) => Math.max(...cells.map(row => row[i].length)));
+  return cells.map((row, i) => `${i === 0 ? '⎡' : '⎣'} ${row.map((v,j) => v.padStart(widths[j])).join('   ')} ${i === 0 ? '⎤' : '⎦'}`).join('\n');
 }
 
 function parseMagnitude(text) {
@@ -41,68 +34,60 @@ function initialize() {
   const hamiltonianMode = byId('hamiltonian-mode');
   const matrix = byId('hamiltonian-matrix');
   const population = byId('population');
-  let selectedMode = modes[0];
-
-  const theta = byId('theta');
-  const phi = byId('phi');
-  let polarAngle = theta.valueAsNumber;
-  let phaseAngle = phi.valueAsNumber;
-  const stateMode = byId('state-mode');
-  const alpha = byId('alpha');
-  const beta = byId('beta');
-  const amplitudeError = byId('amplitude-error');
-  const status = byId('simulation-status');
-  let magnitudes;
-  const slider = byId('time');
-  const play = byId('play-btn');
-  const inputMode = byId('input-mode');
-  const angularInputs = ['omega-r', 'omega-l', 'omega-mw'].map(byId);
-  const [omegaR, omegaL, omegaMW] = angularInputs;
-  const physicalInputs = ['drive', 'detuning', 'b1', 'rabi'].map(byId);
-  const sharedInputs = ['phase', 'duration'].map(byId);
-  const tau = 2 * Math.PI;
-  const b1 = byId('b1');
-  const rabi = byId('rabi');
-  const drive = byId('drive');
-  const detuning = byId('detuning');
-  const rabiPerMillitesla = GAMMA / Math.SQRT2;
-  rabi.max = Number(b1.max) * rabiPerMillitesla;
-  rabi.value = b1.valueAsNumber * rabiPerMillitesla;
-  let parameters;
-  let duration;
-  let segments;
-  let rebuildRequest = null;
-  let previewState = null;
-  let playback = null;
-  let playbackStart = null;
-  let playbackIndex = 0;
-
-  function draw() {
-    const index = previewState ? 0 : slider.valueAsNumber;
-    const time = previewState ? 0 : index / segments * duration;
-    byId('time-value').textContent = previewState ? '0 µs (preview)' : time.toFixed(8) + ' µs';
-    const state = previewState ?? selectedMode.points[index];
-    const h = selectedMode.hamiltonian(parameters, time);
-    view.updateVector(state);
-    view.setTrajectoryLength(index + 1);
-    // The basis rotates about z with the microwave. The RWA state and its
-    // trail are expressed in that basis, so they share its transform.
-    view.setFrameAngle(selectedMode.id === 'rwa' ? -tau * parameters.drive * time : 0);
-    matrix.textContent = formatMatrix(h);
-    const {p0, p1} = probabilities(state);
-    population.textContent = `P(|0⟩) ${(100 * p0).toFixed(2)}% · P(|−1⟩) ${(100 * p1).toFixed(2)}%`;
-  }
+  const theta = byId('theta'), phi = byId('phi');
+  let polarAngle = theta.valueAsNumber, phaseAngle = phi.valueAsNumber;
+  const stateMode = byId('state-mode'), alpha = byId('alpha'), beta = byId('beta');
+  const amplitudeError = byId('amplitude-error'), status = byId('simulation-status');
+  const slider = byId('time'), play = byId('play-btn'), rewind = byId('restart-btn');
+  const simulate = byId('simulate-btn'), inputMode = byId('input-mode');
+  const resolution = byId('steps-per-cycle');
+  const angularInputs = ['omega-r','omega-l','omega-mw'].map(byId);
+  const physicalInputs = ['D','gamma','b0','b1','drive'].map(byId);
+  const sharedInputs = ['phase','duration','output-points'].map(byId);
+  let magnitudes, response = null, request = null, revision = 0;
+  let playback = null, playbackStart = null, playbackIndex = 0;
 
   function pause() {
-    cancelAnimationFrame(playback);
-    playback = null;
-    playbackStart = null;
+    if (playback !== null) cancelAnimationFrame(playback);
+    playback = playbackStart = null;
     play.textContent = 'Play';
   }
 
-  function cancelRebuild() {
-    if (rebuildRequest !== null) cancelAnimationFrame(rebuildRequest);
-    rebuildRequest = null;
+  function draw() {
+    if (!response) return;
+    const index = slider.valueAsNumber;
+    const point = response.results[index];
+    view.updateVector(point);
+    view.setTrajectoryLength(index + 1);
+    // Returned coordinates are already in the selected frame. Rotate the
+    // entire frame group for the lab-observer display, not the data again.
+    view.setFrameAngle(response.mode === 'lab' ? 0 : -response.parameters.omega_MW * point.t);
+    matrix.textContent = formatMatrix(point.hamiltonian);
+    population.textContent = `P(|0⟩) ${(100 * point.p0).toFixed(2)}% · P(|−1⟩) ${(100 * point.p1).toFixed(2)}%`;
+    byId('time-value').textContent = point.t.toFixed(8) + ' µs';
+  }
+
+  function invalidate() {
+    revision++;
+    if (request) request.abort();
+    request = null;
+    pause();
+    response = null;
+    simulate.disabled = false;
+    slider.disabled = play.disabled = rewind.disabled = true;
+    slider.value = 0;
+    view.setFrameAngle(0);
+    view.setTrajectoryLength(0);
+    // Initial-state geometry only; no quantum time evolution in JavaScript.
+    const t = polarAngle * Math.PI / 180, p = phaseAngle * Math.PI / 180;
+    view.updateVector({x: Math.sin(t)*Math.cos(p), y: Math.sin(t)*Math.sin(p), z: Math.cos(t)});
+    updateStateEquation();
+    matrix.textContent = '—';
+    population.textContent = 'Run simulation for populations.';
+    byId('time-value').textContent = '0 µs (preview)';
+    byId('frequencies').textContent = '';
+    byId('error').textContent = '';
+    status.textContent = 'Settings ready. Click Simulate.';
   }
 
   function formatMagnitude(value) {
@@ -153,6 +138,7 @@ function initialize() {
     if (!Number.isFinite(magnitude) || magnitude < 0 || magnitude > 1) {
       input.setAttribute('aria-invalid', 'true');
       amplitudeError.textContent = 'Enter a magnitude from 0 to 1. Using the last valid state.';
+      invalidate();
       return;
     }
     const complement = Math.sqrt((1 - magnitude) * (1 + magnitude));
@@ -161,7 +147,7 @@ function initialize() {
     other.value = String(complement);
     polarAngle = Math.atan2(magnitudes[1], magnitudes[0]) * 360 / Math.PI;
     theta.value = polarAngle;
-    rebuild(true);
+    invalidate();
   }
 
   function showAngleError(input, invalid) {
@@ -172,210 +158,146 @@ function initialize() {
       : '';
   }
 
-  function previewInitialState() {
-    pause();
-    cancelRebuild();
-    previewState = stateToBloch(polarAngle, phaseAngle);
-    updateStateEquation();
-    status.textContent = 'Initial-state preview.';
-    slider.disabled = play.disabled = true;
-    if (parameters) draw();
+  function updateResolution() {
+    const mode = hamiltonianMode.value;
+    resolution.disabled = mode === 'rwa';
+    resolution.placeholder = mode === 'lab' ? '200 (auto)' : '50 (auto)';
+    byId('resolution-note').textContent = mode === 'rwa' ? 'RWA: static SimOS propagation; steps per cycle not used.' :
+      `Automatic resolution: ${mode === 'lab' ? 200 : 50} steps per cycle. Output points control display sampling separately.`;
   }
 
-  function rebuild(resetTime = false) {
-    previewInitialState();
+  function buildSimulationRequest() {
     const angular = inputMode.value === 'angular';
-    const activeInputs = angular ? angularInputs : physicalInputs;
-    const invalid = [...activeInputs, ...sharedInputs].find(input => !input.validity.valid);
-    byId('error').textContent = invalid ? 'Check ' + invalid.labels[0].textContent.trim() + '. Showing the last valid settings.' : '';
-    const previousTime = segments && !resetTime ? slider.valueAsNumber / segments * duration : 0;
-    const nextParameters = invalid ? parameters : {
-      angular,
-      drive: angular ? omegaMW.valueAsNumber / tau : drive.valueAsNumber,
-      detuning: angular ? (omegaL.valueAsNumber - omegaMW.valueAsNumber) / tau : detuning.valueAsNumber,
-      b1: angular ? omegaR.valueAsNumber / (tau * rabiPerMillitesla) : b1.valueAsNumber,
-      phase: byId('phase').valueAsNumber,
-      duration: byId('duration').valueAsNumber,
+    const inputs = [...(angular ? angularInputs : physicalInputs), ...sharedInputs, theta, phi];
+    if (!resolution.disabled && resolution.value !== '') inputs.push(resolution);
+    const invalid = inputs.find(el => !el.validity.valid || !Number.isFinite(el.valueAsNumber));
+    if (invalid) throw new Error('Check input: ' + invalid.id);
+    if (stateMode.value === 'amplitudes' && (alpha.getAttribute('aria-invalid') || beta.getAttribute('aria-invalid'))) throw new Error('Enter valid state amplitudes.');
+    const num = id => byId(id).valueAsNumber;
+    const payload = {
+      mode: hamiltonianMode.value, input_mode: inputMode.value,
+      theta: polarAngle, phi: ((phaseAngle % 360) + 360) % 360,
+      phase: num('phase') * Math.PI / 180, total_time: num('duration'),
+      output_points: num('output-points')
     };
-    if (!nextParameters) return;
-    parameters ??= nextParameters;
-    const initial = previewState;
-    draw();
-    status.textContent = 'Calculating trajectories…';
-    const bound = frequencyBound(nextParameters);
-    const desiredStepsPerUs = STEPS_PER_CYCLE * bound;
-    const nextDuration = Math.min(nextParameters.duration, stepBudget / desiredStepsPerUs);
-    const nextSegments = Math.min(maxSegments, Math.max(128, Math.ceil(16 * bound * nextDuration)));
-    const dt = nextDuration / nextSegments;
-    const maxStep = 1 / desiredStepsPerUs;
-    const paths = modes.map(() => [initial]);
-    let index = 1;
-
-    function calculateFrame() {
-      const deadline = performance.now() + 6;
-      do {
-        const end = index / nextSegments * nextDuration;
-        const start = (index - 1) / nextSegments * nextDuration;
-        for (const [modeIndex, mode] of modes.entries()) {
-          const path = paths[modeIndex];
-          path.push(mode.id === 'rwa' ? mode.evolve(initial, nextParameters, end) :
-            mode.evolve(path[index - 1], nextParameters, end, start, maxStep));
-        }
-        index++;
-      } while (index <= nextSegments && performance.now() < deadline);
-
-      if (index <= nextSegments) {
-        rebuildRequest = requestAnimationFrame(calculateFrame);
-        return;
-      }
-
-      rebuildRequest = null;
-      parameters = nextParameters;
-      duration = nextDuration;
-      segments = nextSegments;
-      for (const [modeIndex, mode] of modes.entries()) {
-        mode.points = paths[modeIndex];
-      }
-      view.updateTrajectory(selectedMode.points);
-      const f0 = parameters.drive + parameters.detuning;
-      const omega = rabiPerMillitesla * parameters.b1;
-      byId('frequency-note').textContent = parameters.angular
-        ? 'Angular detuning = Larmor − microwave' : 'f₀ = drive + detuning = D − γB₀';
-      byId('frequencies').textContent = parameters.angular
-        ? `Angular detuning ${(tau * parameters.detuning).toFixed(6)} rad/µs`
-        : `f₀ ${f0.toFixed(6)} MHz · B₀ ${((D - f0) / GAMMA).toFixed(6)} mT`;
-      if (!parameters.angular) {
-        byId('frequencies').textContent += ` · ωR ${(tau * omega).toFixed(3)} · ωL ${(tau * f0).toFixed(2)} · ωMW ${(tau * parameters.drive).toFixed(2)} rad/µs`;
-      }
-      status.textContent = duration < parameters.duration
-        ? `Simulation window limited to ${duration.toFixed(6)} µs.`
-        : '';
-      slider.max = segments;
-      slider.value = Math.min(segments, Math.round(previousTime / dt));
-      slider.disabled = play.disabled = false;
-      previewState = null;
-      draw();
-    }
-
-    rebuildRequest = requestAnimationFrame(calculateFrame);
+    if (angular) Object.assign(payload, {omega_L:num('omega-l'), omega_R:num('omega-r'), omega_MW:num('omega-mw')});
+    else Object.assign(payload, {D:num('D'), gamma:num('gamma'), B0:num('b0'), B1:num('b1'), f:num('drive')});
+    if (!resolution.disabled && resolution.value !== '') payload.steps_per_cycle = resolution.valueAsNumber;
+    return payload;
   }
 
+  async function requestSimulation() {
+    // Validate before invalidation so invalid amplitude flags remain visible.
+    let payload;
+    try { payload = buildSimulationRequest(); }
+    catch (error) { byId('error').textContent = error.message; return; }
+    invalidate();
+    const token = revision;
+    const controller = new AbortController();
+    request = controller;
+    simulate.disabled = true;
+    status.textContent = 'Calculating selected Hamiltonian with SimOS…';
+    try {
+      const res = await fetch(API, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload), signal:controller.signal});
+      const data = await res.json();
+      if (!res.ok) {
+        const detail = Array.isArray(data.detail) ? data.detail.map(d => `${d.loc.join('.')}: ${d.msg}`).join('; ') : data.detail;
+        throw new Error(detail || `HTTP ${res.status}`);
+      }
+      if (token !== revision) return;
+      if (data.mode !== payload.mode || !Array.isArray(data.results) || data.results.length < 2) throw new Error('Unexpected API response.');
+      response = data;
+      view.updateTrajectory(data.results);
+      slider.max = data.results.length - 1;
+      slider.value = 0;
+      slider.disabled = rewind.disabled = false;
+      play.disabled = data.total_time === 0;
+      const p = data.parameters;
+      byId('frequency-note').textContent = 'Frequencies returned by SimOS (rad/µs); detuning = ωL − ωMW.';
+      byId('frequencies').textContent = `ωL ${p.omega_L.toFixed(6)} · ωR ${p.omega_R.toFixed(6)} · ωMW ${p.omega_MW.toFixed(6)} · Δ ${p.delta.toFixed(6)} rad/µs · Ω ${(p.omega_R/tau).toFixed(6)} MHz · Δf ${(p.delta/tau).toFixed(6)} MHz`;
+      const dt = data.total_time / (data.results.length - 1);
+      const fastest = data.mode === 'lab' ? Math.max(Math.abs(p.omega_MW), Math.hypot(p.omega_L,2*p.omega_R)) : data.mode === 'exact' ? Math.max(2*Math.abs(p.omega_MW),Math.hypot(p.delta,2*p.omega_R)) : Math.hypot(p.delta,p.omega_R);
+      const warning = dt * fastest > Math.PI ? ' Warning: fast dynamics may be undersampled; increase output points or shorten duration.' : '';
+      status.textContent = `${data.results.length} points · ${data.steps_per_cycle === null ? 'static propagation' : data.steps_per_cycle+' steps/cycle'} · Δt ${dt.toPrecision(4)} µs.${warning}`;
+      draw();
+    } catch (error) {
+      if (token !== revision || error.name === 'AbortError') return;
+      response = null;
+      slider.disabled = play.disabled = rewind.disabled = true;
+      byId('error').textContent = error instanceof TypeError ? 'Cannot reach SimOS backend. Start Uvicorn on port 8000 and check CORS.' : error.message;
+      status.textContent = 'Simulation failed. Adjust settings and retry.';
+    } finally {
+      if (token === revision) { request = null; simulate.disabled = false; }
+    }
+  }
 
   function tick(now) {
+    if (!response) return pause();
     playbackStart ??= now;
-    const elapsed = (now - playbackStart) / (1000 * playbackSecondsPerMicrosecond);
-    const index = Math.min(segments, playbackIndex + Math.floor(elapsed / duration * segments));
-    slider.value = index;
+    const start = response.results[playbackIndex].t;
+    const target = start + (now-playbackStart)/(1000*playbackSecondsPerMicrosecond);
+    let i = slider.valueAsNumber;
+    const last = response.results.length - 1;
+    while (i < last && response.results[i+1].t <= target) i++;
+    slider.value = i;
     draw();
-    if (index === segments) pause();
-    else playback = requestAnimationFrame(tick);
+    if (i === last) pause(); else playback = requestAnimationFrame(tick);
   }
 
   play.addEventListener('click', () => {
-    if (playback !== null) {
-      pause();
-      return;
-    }
-    playbackIndex = slider.valueAsNumber === segments ? 0 : slider.valueAsNumber;
+    if (!response || response.total_time === 0) return;
+    if (playback !== null) return pause();
+    playbackIndex = slider.valueAsNumber === response.results.length-1 ? 0 : slider.valueAsNumber;
+    slider.value = playbackIndex;
+    draw();
     play.textContent = 'Pause';
     playback = requestAnimationFrame(tick);
   });
-  byId('restart-btn').addEventListener('click', () => {
-    pause();
-    slider.value = 0;
-    draw();
-  });
-  byId('reset-state-btn').addEventListener('click', () => {
-    pause();
-    theta.value = theta.defaultValue;
-    phi.value = phi.defaultValue;
-    polarAngle = theta.valueAsNumber;
-    phaseAngle = phi.valueAsNumber;
-    showAngleError(theta, false);
-    showAngleError(phi, false);
-    syncMagnitudesFromAngles();
-    clearAmplitudeError();
-    rebuild(true);
-  });
+  rewind.addEventListener('click', () => { pause(); slider.value = 0; draw(); });
+  slider.addEventListener('input', () => { pause(); draw(); });
+  simulate.addEventListener('click', requestSimulation);
   byId('reset-view-btn').addEventListener('click', () => view.resetView());
-  hamiltonianMode.addEventListener('change', () => {
-    selectedMode = modes.find(mode => mode.id === hamiltonianMode.value);
-    if (selectedMode.points) view.updateTrajectory(selectedMode.points);
-    if (parameters) draw();
+  byId('reset-state-btn').addEventListener('click', () => {
+    theta.value = theta.defaultValue; phi.value = phi.defaultValue;
+    polarAngle = theta.valueAsNumber; phaseAngle = phi.valueAsNumber;
+    showAngleError(theta,false); showAngleError(phi,false);
+    syncMagnitudesFromAngles(); clearAmplitudeError(); invalidate();
   });
-  slider.addEventListener('input', () => {
-    pause();
-    draw();
-  });
-  for (const input of [theta, phi]) {
-    input.addEventListener('input', () => {
-      const invalid = !input.validity.valid || !Number.isFinite(input.valueAsNumber);
-      showAngleError(input, invalid);
-      if (invalid) return;
-      if (input === theta) {
-        polarAngle = input.valueAsNumber;
-        syncMagnitudesFromAngles();
-      } else {
-        phaseAngle = input.valueAsNumber;
-      }
-      rebuild();
-    });
-  }
-  b1.addEventListener('input', () => {
-    if (b1.validity.valid) rabi.value = b1.valueAsNumber * rabiPerMillitesla;
-  });
-  rabi.addEventListener('input', () => {
-    if (rabi.validity.valid) {
-      b1.value = Math.min(Number(b1.max), rabi.valueAsNumber / rabiPerMillitesla);
+  hamiltonianMode.addEventListener('change', () => { updateResolution(); invalidate(); });
+  for (const input of [theta,phi]) input.addEventListener('input', () => {
+    const invalid = !input.validity.valid || !Number.isFinite(input.valueAsNumber);
+    showAngleError(input,invalid);
+    if (!invalid) {
+      if (input === theta) { polarAngle = input.valueAsNumber; syncMagnitudesFromAngles(); }
+      else phaseAngle = input.valueAsNumber;
     }
-    rebuild();
+    invalidate();
   });
   byId('resonance-btn').addEventListener('click', () => {
-    if (inputMode.value === 'angular') {
-      if (!omegaL.validity.valid) {
-        byId('error').textContent = 'Enter a valid Larmor frequency before setting resonance.';
-        return;
-      }
-      omegaMW.value = omegaL.value;
-      rebuild();
-      return;
+    const angular = inputMode.value === 'angular';
+    const inputs = angular ? [byId('omega-l')] : ['D','gamma','b0'].map(byId);
+    if (inputs.some(el => !el.validity.valid || !Number.isFinite(el.valueAsNumber))) {
+      byId('error').textContent = 'Enter valid transition-frequency parameters first.'; return;
     }
-    if (!drive.validity.valid || !detuning.validity.valid) {
-      byId('error').textContent = 'Enter a valid drive frequency and detuning before setting resonance.';
-      return;
-    }
-    const f0 = drive.valueAsNumber + detuning.valueAsNumber;
-    if (f0 < Number(drive.min) || f0 > Number(drive.max)) {
-      byId('error').textContent = 'The current qubit frequency is outside the drive frequency range.';
-      return;
-    }
-    drive.value = f0;
-    detuning.value = 0;
-    rebuild();
+    const f = angular ? byId('omega-l').valueAsNumber : byId('D').valueAsNumber - byId('gamma').valueAsNumber * byId('b0').valueAsNumber;
+    const target = byId(angular ? 'omega-mw' : 'drive');
+    if (!Number.isFinite(f) || f < 0 || (target.max && f > Number(target.max))) { byId('error').textContent = 'Transition frequency outside drive input range.'; return; }
+    target.value = f;
+    invalidate();
   });
-  for (const input of [...angularInputs, ...physicalInputs, ...sharedInputs]) {
-    if (input !== rabi) input.addEventListener('input', () => rebuild());
-  }
-
+  for (const input of [...angularInputs,...physicalInputs,...sharedInputs,resolution]) input.addEventListener('input',invalidate);
   function updateInputMode() {
     const angular = inputMode.value === 'angular';
     byId('angular-inputs').hidden = !angular;
     byId('physical-inputs').hidden = angular;
-    rebuild();
+    invalidate();
   }
-
-  stateMode.addEventListener('change', updateStateMode);
-  alpha.addEventListener('input', () => editMagnitude(alpha, beta, 0));
-  beta.addEventListener('input', () => editMagnitude(beta, alpha, 1));
-  syncMagnitudesFromAngles();
-  updateStateMode();
-  inputMode.addEventListener('change', updateInputMode);
-  updateInputMode();
+  stateMode.addEventListener('change', () => { updateStateMode(); invalidate(); });
+  alpha.addEventListener('input', () => editMagnitude(alpha,beta,0));
+  beta.addEventListener('input', () => editMagnitude(beta,alpha,1));
+  inputMode.addEventListener('change',updateInputMode);
+  syncMagnitudesFromAngles(); updateStateMode(); updateResolution(); updateInputMode();
 }
 
-try {
-  initialize();
-} catch (error) {
-  byId('error').textContent = 'Unable to initialize the simulator. ' + error.message;
-  console.error(error);
-}
+try { initialize(); }
+catch (error) { byId('error').textContent = 'Unable to initialize simulator: ' + error.message; console.error(error); }

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Bloch Sphere Simulator</title>
-  <link rel="stylesheet" href="style.css?v=15">
+  <link rel="stylesheet" href="style.css?v=21">
   <script type="importmap">
     {"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
   </script>
@@ -18,10 +18,11 @@
     <section class="visualization" aria-label="Interactive Bloch sphere">
       <p id="error" role="alert"></p>
       <div class="sphere-toolbar">
-        <label for="hamiltonian-mode">Frame</label>
+        <label for="hamiltonian-mode">Hamiltonian</label>
         <select id="hamiltonian-mode">
           <option value="lab">Lab frame</option>
-          <option value="rwa">RWA rotating frame</option>
+          <option value="exact">Exact rotating frame</option>
+          <option value="rwa" selected>RWA rotating frame</option>
         </select>
       </div>
       <div class="sphere" id="bloch-sphere" aria-hidden="true"></div>
@@ -92,20 +93,34 @@
             <input id="omega-mw" type="number" min="0" max="62831.853071795864" step="any" value="2" required>
           </label>
         </div>
-        <div id="physical-inputs" class="drive-inputs">
-          <label>Drive frequency (MHz)
-            <input id="drive" type="number" min="0" max="10000" step="any" value="2813.9994502146305" required>
+              <div id="physical-inputs" class="drive-inputs">
+
+          <label>Zero-field splitting D (MHz)
+            <input id="D" type="number"
+                  min="0" step="any" value="2870" required>
           </label>
-          <label>Detuning (MHz)
-            <input id="detuning" type="number" min="-10000" max="10000" step="any" value="0" required>
+
+          <label>Gyromagnetic ratio γ (MHz/G)
+            <input id="gamma" type="number"
+                  min="0.000000001" step="any" value="2.8024" required>
           </label>
-          <label>Amplitude B₁ (mT)
-            <input id="b1" type="number" min="0" max="1000" step="any" value="0.19982755803943764" required>
+
+          <label>Static field B₀ (G)
+            <input id="b0" type="number"
+                  step="any" value="20" required>
           </label>
-          <label>Rabi frequency Ω (MHz)
-            <input id="rabi" type="number" min="0" step="any" required>
+
+          <label>Microwave field B₁ (G)
+            <input id="b1" type="number"
+                  min="0" step="any" value="2" required>
           </label>
-        </div>
+
+          <label>Microwave frequency f (MHz)
+            <input id="drive" type="number"
+                  min="0" step="any" value="2813.952" required>
+          </label>
+
+        </div>    
         <div class="drive-inputs">
           <label>Microwave phase (°)
             <input id="phase" type="number" step="any" value="0" required>
@@ -119,19 +134,27 @@
         <h3>Evolution</h3>
         <div class="drive-inputs">
           <label>Time window (µs)
-            <input id="duration" type="number" min="0.000001" max="100" step="any" value="2" required>
+            <input id="duration" type="number" min="0" max="100" step="any" value="2" required>
+          </label>
+          <label>Output points
+            <input id="output-points" type="number" min="2" max="10000" step="1" value="500" required>
+          </label>
+          <label id="resolution-label">Steps per cycle (optional)
+            <input id="steps-per-cycle" type="number" min="1" step="1" placeholder="Automatic">
           </label>
         </div>
+        <p id="resolution-note" class="field-note"></p>
+        <div class="transport"><button id="simulate-btn" type="button">Simulate</button></div>
         <label for="time">Elapsed time <output id="time-value" for="time">0 µs</output></label>
-        <input id="time" type="range" min="0" max="128" step="1" value="0">
+        <input id="time" type="range" min="0" max="0" step="1" value="0" disabled>
         <div class="transport">
-          <button id="play-btn" type="button">Play</button>
-          <button id="restart-btn" type="button">Rewind</button>
+          <button id="play-btn" type="button" disabled>Play</button>
+          <button id="restart-btn" type="button" disabled>Rewind</button>
         </div>
         <p id="simulation-status" class="field-note" role="status"></p>
       </section>
     </aside>
   </main>
-  <script type="module" src="main.js?v=20"></script>
+  <script type="module" src="main.js?v=21"></script>
 </body>
 </html>
