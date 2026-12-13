@@ -183,3 +183,12 @@ button:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
 button:disabled:hover { color: inherit; border-color: var(--border); }
 #simulate-btn { width: 100%; border-color: var(--amber); color: var(--amber); }
 #resolution-note { margin-top: .75rem; }
+
+#resolution-label {
+  display: none;
+}
+
+#resolution-label,
+#resolution-note {
+  display: none;
+}
